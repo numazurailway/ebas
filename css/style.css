@@ -170,6 +170,65 @@ section h3 {
   font-variant-numeric: tabular-nums;
 }
 
+.form-row select:disabled {
+  background: var(--color-gray-100);
+  color: #6b7079;
+}
+
+.form-row--slider .slider-field {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex: 1 1 14rem;
+  max-width: 22rem;
+}
+
+.slider-field input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--tap-target-min);
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.slider-field input[type="number"] {
+  flex: 0 0 5.5rem;
+  width: 5.5rem;
+}
+
+.option-block {
+  margin: 1rem 0 0;
+  padding: 0.5rem 0.75rem 0.75rem;
+  border: 1px solid var(--color-gray-300);
+  border-radius: var(--radius-sm);
+}
+
+.option-block legend {
+  padding: 0 0.35rem;
+  font-size: 0.9rem;
+  color: var(--color-navy-900);
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: var(--tap-target-min);
+  font-size: 0.9rem;
+}
+
+.check-row input[type="checkbox"] {
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--color-accent);
+}
+
+.form-hint {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 0.8rem;
+  color: var(--color-navy-700);
+}
+
 .count-row {
   display: flex;
   align-items: center;
@@ -316,6 +375,11 @@ section h3 {
 
 .result-verify {
   font-size: 0.8rem;
+}
+
+.result-table tfoot tr.result-organizer td {
+  color: var(--color-navy-900);
+  background: #e8eef7;
 }
 
 .result-error {

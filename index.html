@@ -129,20 +129,29 @@
           <option value="male">男性</option>
         </select>
       </div>
-      <div class="form-row">
+      <div class="form-row form-row--slider">
         <label for="discount-rate">割引率（％）</label>
-        <input type="number" id="discount-rate" min="0" max="100" step="1" value="20">
+        <div class="slider-field">
+          <input type="range" id="discount-rate-slider" min="0" max="100" step="1" value="20" aria-label="割引率（％）をスライダーで指定">
+          <input type="number" id="discount-rate" min="0" max="100" step="1" value="20">
+        </div>
       </div>
     </div>
 
     <div id="mode-config-fixed_weight" class="mode-config" hidden>
-      <div class="form-row">
+      <div class="form-row form-row--slider">
         <label for="fixed-weight-male">男性の重み</label>
-        <input type="number" id="fixed-weight-male" min="0" step="0.1" value="1.0">
+        <div class="slider-field">
+          <input type="range" id="fixed-weight-male-slider" min="0" max="2" step="0.05" value="1" aria-label="男性の重みをスライダーで指定">
+          <input type="number" id="fixed-weight-male" min="0" step="0.05" value="1.0">
+        </div>
       </div>
-      <div class="form-row">
+      <div class="form-row form-row--slider">
         <label for="fixed-weight-female">女性の重み</label>
-        <input type="number" id="fixed-weight-female" min="0" step="0.1" value="0.7">
+        <div class="slider-field">
+          <input type="range" id="fixed-weight-female-slider" min="0" max="2" step="0.05" value="0.7" aria-label="女性の重みをスライダーで指定">
+          <input type="number" id="fixed-weight-female" min="0" step="0.05" value="0.7">
+        </div>
       </div>
     </div>
 
@@ -170,6 +179,25 @@
         </tbody>
       </table>
     </div>
+
+    <fieldset class="option-block">
+      <legend>固定額指定（任意）</legend>
+      <label class="check-row"><input type="checkbox" id="fixed-amount-enabled"> 一部の参加者の金額を固定する</label>
+      <div id="fixed-amount-config" hidden>
+        <div class="form-row">
+          <label for="fixed-amount-gender">固定額の対象</label>
+          <select id="fixed-amount-gender">
+            <option value="female" selected>女性</option>
+            <option value="male">男性</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="fixed-amount-value">1人あたり固定額（円）</label>
+          <input type="text" id="fixed-amount-value" inputmode="numeric" pattern="[0-9,]*" value="3,000" autocomplete="off">
+        </div>
+        <p class="form-hint">対象の性別の参加者（無賃扱いを除く）は、調整方式に関係なくこの金額になります。対象金額から固定額の合計を引いた残りを、ほかの参加者で上の調整方式により分けます。</p>
+      </div>
+    </fieldset>
   </section>
 
   <section id="section-rounding" aria-labelledby="section-rounding-heading">
@@ -196,6 +224,21 @@
         <option value="nearest" selected>四捨五入</option>
       </select>
     </div>
+    <p id="rounding-method-hint" class="form-hint" hidden>「幹事が負担」では、1人あたりを常に切り捨てます。</p>
+    <div class="form-row">
+      <label for="select-remainder-policy">端数の負担</label>
+      <select id="select-remainder-policy">
+        <option value="members" selected>参加者で調整</option>
+        <option value="organizer">幹事が負担</option>
+      </select>
+    </div>
+    <div id="organizer-config" hidden>
+      <div class="form-row">
+        <label for="input-organizer-limit">幹事負担の上限（円）</label>
+        <input type="text" id="input-organizer-limit" inputmode="numeric" pattern="[0-9,]*" placeholder="上限なし" autocomplete="off">
+      </div>
+      <p class="form-hint">1人あたりを処理単位で切り捨て、足りない分を幹事がまとめて支払います（例：幹事がクレジットカードで支払いポイントを得る場合）。上限を超える分は、参加者で調整します。空欄の場合は上限なしです。</p>
+    </div>
   </section>
 
   <section id="section-results" aria-labelledby="section-results-heading">
@@ -203,6 +246,7 @@
     <h3>現在の設定</h3>
     <div id="results-current"></div>
     <h3>比較案</h3>
+    <p id="results-plans-note" class="form-hint" hidden>※比較案は性別の重みだけを変えた参考案のため、固定額指定は適用していません。</p>
     <div id="results-plans"></div>
   </section>
 </main>

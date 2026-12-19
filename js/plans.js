@@ -9,6 +9,8 @@
 
   // 比較案は常に「方式B：性別固定重み」の設定値だけを変えて同一軸で比較する。
   // ユーザーが選択中の性別調整方式（A/B/C）とは独立した、参考用のプリセットである。
+  // 固定額指定も比較案には適用しない（適用すると性別の重みを変えても結果が変わらないため）。
+  // 端数の負担方法（幹事負担など）は端数処理の設定として比較案にも適用する。
   var PLAN_PRESETS = [
     {
       id: 'drinker_heavy',
@@ -36,12 +38,13 @@
    * @param {number} totalBill
    * @param {number} roundingUnit
    * @param {string} roundingMethod
+   * @param {Object} [splitOptions] calculateSplit に渡す端数の負担方法などのオプション
    * @returns {Array<{id:string, label:string, description:string, result:Object}>}
    */
-  function generateComparisonPlans(categoryGenderCounts, totalBill, roundingUnit, roundingMethod) {
+  function generateComparisonPlans(categoryGenderCounts, totalBill, roundingUnit, roundingMethod, splitOptions) {
     return PLAN_PRESETS.map(function (preset) {
       var groups = calc.resolveGroupsModeB(categoryGenderCounts, preset.genderConfig);
-      var result = calc.calculateSplit(groups, totalBill, roundingUnit, roundingMethod);
+      var result = calc.calculateSplit(groups, totalBill, roundingUnit, roundingMethod, splitOptions);
       return {
         id: preset.id,
         label: preset.label,

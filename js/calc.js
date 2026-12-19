@@ -54,6 +54,18 @@
   var ROUNDING_METHOD = { UP: 'up', DOWN: 'down', NEAREST: 'nearest' };
   var DEFAULT_ROUNDING_UNIT = ROUNDING_UNIT.YEN_10;
   var DEFAULT_ROUNDING_METHOD = ROUNDING_METHOD.NEAREST;
+  // 端数処理で「ちょうど整数」とみなす許容誤差（単位あたり）
+  var ROUNDING_EPSILON = 1e-9;
+
+  // ---- 端数の負担方法 ----
+  // MEMBERS: 端数処理で生じた差額を参加者1人ずつに配分し、徴収合計を対象金額に一致させる（従来の方式）
+  // ORGANIZER: 1人あたりを切り捨て、不足分を幹事が負担する（上限を超える分だけ参加者に配分）
+  var REMAINDER_POLICY = { MEMBERS: 'members', ORGANIZER: 'organizer' };
+  var DEFAULT_REMAINDER_POLICY = REMAINDER_POLICY.MEMBERS;
+
+  // ---- 固定額指定（任意） ----
+  // 指定した性別の負担者は、調整方式に関係なく1人あたり固定額を支払う
+  var DEFAULT_FIXED_AMOUNT_CONFIG = { enabled: false, gender: 'female', amount: 3000 };
 
 
   /**
@@ -87,6 +99,12 @@
    */
   function roundAmount(amount, unit, method) {
     var scaled = amount / unit;
+    // 浮動小数点の誤差（例: 490 が 489.99999999999994 になる）で切り捨て・切り上げが
+    // 1単位ずれないよう、整数にごく近い値は整数とみなす
+    var nearestInteger = Math.round(scaled);
+    if (Math.abs(scaled - nearestInteger) < ROUNDING_EPSILON) {
+      scaled = nearestInteger;
+    }
     var roundedScaled;
     switch (method) {
       case ROUNDING_METHOD.UP:
@@ -133,6 +151,7 @@
         groups.push({
           id: category + '_' + gender,
           label: CATEGORY_LABELS[category] + '・' + GENDER_LABELS[gender],
+          gender: gender,
           count: counts[gender] || 0,
           weight: baseWeight * genderMultiplier[gender],
         });
@@ -143,6 +162,7 @@
       groups.push({
         id: 'partial_' + detail.category + '_' + detail.gender + '_' + index,
         label: buildPartialLabel(detail),
+        gender: detail.gender,
         count: detail.count || 0,
         weight: BASE_CATEGORY_WEIGHT.partial * genderMultiplier[detail.gender],
       });
@@ -199,6 +219,7 @@
         groups.push({
           id: category + '_' + gender,
           label: CATEGORY_LABELS[category] + '・' + GENDER_LABELS[gender],
+          gender: gender,
           count: counts[gender] || 0,
           weight: cellWeights[gender],
         });
@@ -208,6 +229,7 @@
       groups.push({
         id: 'partial_' + detail.category + '_' + detail.gender + '_' + index,
         label: buildPartialLabel(detail),
+        gender: detail.gender,
         count: detail.count || 0,
         weight: cfg.weights.partial[detail.gender],
       });
@@ -233,6 +255,31 @@
   }
 
   /**
+   * 固定額指定を適用する。指定した性別で負担のある（重み > 0 の）グループに fixedAmount を付ける。
+   * 無賃扱い（重み 0）は対象外。元の配列は変更せず、新しい配列を返す。
+   * @param {Array} groups resolveGroups の戻り値
+   * @param {{enabled:boolean, gender:string, amount:number}} fixedConfig
+   * @returns {Array}
+   */
+  function applyFixedAmount(groups, fixedConfig) {
+    if (!fixedConfig || !fixedConfig.enabled) {
+      return groups;
+    }
+    var amount = Math.max(0, Math.floor(Number(fixedConfig.amount) || 0));
+    return groups.map(function (g) {
+      if (g.gender !== fixedConfig.gender || !(g.weight > 0)) {
+        return g;
+      }
+      var copy = {};
+      for (var key in g) {
+        if (Object.prototype.hasOwnProperty.call(g, key)) copy[key] = g[key];
+      }
+      copy.fixedAmount = amount;
+      return copy;
+    });
+  }
+
+  /**
    * 参加人数がいるグループを重みの大きい順（同点は元の並び順）に並べ、
    * 1人ずつの「席」の配列にする。端数の配分先を決めるのに使う。
    * @param {Array} groupResults
@@ -240,7 +287,7 @@
    */
   function buildWeightOrderedSeats(groupResults) {
     var eligible = groupResults.filter(function (g) {
-      return g.count > 0;
+      return g.count > 0 && !g.isFixed;
     });
     var sorted = eligible.slice().sort(function (a, b) {
       return b.weight - a.weight;
@@ -329,40 +376,81 @@
 
   /**
    * 正規化済みグループと全体会計から、各グループの1人あたり金額・小計を計算する。
-   * 端数処理後に生じた差額は、参加人数がいるグループの中で重みが大きい方から
-   * 参加者1人ずつに「単位」刻みで配分する（同点の場合は CATEGORY_ORDER 順で先に現れた方から）。
-   * これにより「1人あたり×人数」の合計が常に小計と一致する
-   * （1グループ内で金額が複数種類になる場合は groups[].perPersonAmounts に内訳を持つ）。
    *
-   * @param {Array<{id, label, count, weight}>} groups
+   * - fixedAmount を持つグループ（固定額指定）は1人あたりその金額を支払う。
+   *   対象金額から固定額の合計を引いた残りを、ほかのグループで重みに応じて分ける。
+   * - 端数の負担方法（options.remainderPolicy）:
+   *   - MEMBERS（既定）: 端数処理後に生じた差額を、参加人数がいるグループの中で重みが大きい方から
+   *     参加者1人ずつに「単位」刻みで配分する（同点の場合は CATEGORY_ORDER 順で先に現れた方から）。
+   *     徴収合計は常に対象金額と一致する。
+   *   - ORGANIZER: 1人あたりを単位で切り捨て、不足分を幹事が負担する（organizerBurden）。
+   *     options.organizerLimit（円）を指定した場合、上限を超える分だけ MEMBERS と同じ方法で参加者に配分する。
+   * - どちらの場合も「1人あたり×人数」の合計は小計と一致する
+   *   （1グループ内で金額が複数種類になる場合は groups[].perPersonAmounts に内訳を持つ）。
+   *
+   * @param {Array<{id, label, count, weight, fixedAmount?}>} groups
    * @param {number} totalBill
    * @param {number} [roundingUnit]
    * @param {string} [roundingMethod]
-   * @returns {{ok:boolean, error?:string, groups?:Array, unitPrice?:number, totalBill?:number, roundedTotal?:number, discrepancy?:number, reconciledGroupIds?:Array<string>, reconciledGroupId?:string|null}}
+   * @param {{remainderPolicy?:string, organizerLimit?:number|null}} [options]
+   * @returns {{ok:boolean, error?:string, groups?:Array, unitPrice?:number, totalBill?:number, roundedTotal?:number, organizerBurden?:number, fixedTotal?:number, discrepancy?:number, reconciledGroupIds?:Array<string>, reconciledGroupId?:string|null}}
    */
-  function calculateSplit(groups, totalBill, roundingUnit, roundingMethod) {
+  function calculateSplit(groups, totalBill, roundingUnit, roundingMethod, options) {
     var unit = roundingUnit || DEFAULT_ROUNDING_UNIT;
-    var method = roundingMethod || DEFAULT_ROUNDING_METHOD;
+    var opts = options || {};
+    var policy = opts.remainderPolicy || DEFAULT_REMAINDER_POLICY;
+    var isOrganizerPolicy = policy === REMAINDER_POLICY.ORGANIZER;
+    // 幹事負担では集めすぎを防ぐため、常に切り捨てる
+    var method = isOrganizerPolicy ? ROUNDING_METHOD.DOWN : roundingMethod || DEFAULT_ROUNDING_METHOD;
+    var organizerLimit = opts.organizerLimit;
+    var hasOrganizerLimit = typeof organizerLimit === 'number' && isFinite(organizerLimit) && organizerLimit >= 0;
 
+    function isFixedGroup(g) {
+      return typeof g.fixedAmount === 'number' && g.count > 0;
+    }
+
+    var fixedTotal = 0;
     var weightedSum = 0;
     for (var i = 0; i < groups.length; i++) {
-      weightedSum += groups[i].count * groups[i].weight;
+      if (isFixedGroup(groups[i])) {
+        fixedTotal += groups[i].fixedAmount * groups[i].count;
+      } else {
+        weightedSum += groups[i].count * groups[i].weight;
+      }
     }
+
+    if (fixedTotal > totalBill) {
+      return { ok: false, error: 'FIXED_EXCEEDS_TOTAL', fixedTotal: fixedTotal, totalBill: totalBill };
+    }
+
+    var remainingBill = totalBill - fixedTotal;
 
     if (!(weightedSum > 0)) {
-      return { ok: false, error: 'ZERO_WEIGHT_SUM' };
+      if (fixedTotal === 0) {
+        return { ok: false, error: 'ZERO_WEIGHT_SUM' };
+      }
+      if (remainingBill > 0) {
+        // 固定額以外に負担する人がいないため、残額を配分できない
+        return { ok: false, error: 'NO_REMAINING_PAYERS', fixedTotal: fixedTotal, remainingBill: remainingBill };
+      }
     }
 
-    var unitPrice = totalBill / weightedSum;
+    var unitPrice = weightedSum > 0 ? remainingBill / weightedSum : 0;
 
     var groupResults = groups.map(function (g) {
-      var rawPerPerson = unitPrice * g.weight;
-      var roundedPerPerson = g.count > 0 ? roundAmount(rawPerPerson, unit, method) : 0;
+      var isFixed = isFixedGroup(g);
+      var rawPerPerson = isFixed ? g.fixedAmount : unitPrice * g.weight;
+      var roundedPerPerson = 0;
+      if (g.count > 0) {
+        roundedPerPerson = isFixed ? g.fixedAmount : roundAmount(rawPerPerson, unit, method);
+      }
       return {
         id: g.id,
         label: g.label,
+        gender: g.gender,
         count: g.count,
         weight: g.weight,
+        isFixed: isFixed,
         rawPerPerson: rawPerPerson,
         roundedPerPerson: roundedPerPerson,
         memberAmounts: g.count > 0 ? new Array(g.count).fill(roundedPerPerson) : [],
@@ -376,22 +464,36 @@
       return sum + g.subtotal;
     }, 0);
     var diff = totalBill - roundedTotalBeforeReconcile;
+    var organizerBurden = 0;
 
-    if (diff !== 0) {
+    if (isOrganizerPolicy) {
+      // 切り捨てなので diff >= 0（不足分）。上限を超える分だけ参加者へ配分し、残りを幹事が負担する。
+      var toDistribute = 0;
+      if (hasOrganizerLimit && diff > organizerLimit) {
+        var excess = diff - organizerLimit;
+        toDistribute = Math.min(diff, Math.ceil(excess / unit) * unit);
+      }
+      if (toDistribute > 0) {
+        distributeDiffAmongMembers(groupResults, toDistribute, unit);
+      }
+      organizerBurden = diff - toDistribute;
+    } else if (diff !== 0) {
       distributeDiffAmongMembers(groupResults, diff, unit);
     }
 
     var reconciledGroupIds = [];
+    groupResults.forEach(function (g) {
+      var newSubtotal = g.memberAmounts.reduce(function (sum, amount) {
+        return sum + amount;
+      }, 0);
+      g.adjustment = newSubtotal - g.roundedPerPerson * g.count;
+      g.subtotal = newSubtotal;
+      g.perPersonAmounts = summarizeMemberAmounts(g.memberAmounts);
+    });
     buildWeightOrderedSeats(groupResults)
       .map(function (seat) { return seat.group; })
       .filter(function (g, index, arr) { return arr.indexOf(g) === index; })
       .forEach(function (g) {
-        var newSubtotal = g.memberAmounts.reduce(function (sum, amount) {
-          return sum + amount;
-        }, 0);
-        g.adjustment = newSubtotal - g.roundedPerPerson * g.count;
-        g.subtotal = newSubtotal;
-        g.perPersonAmounts = summarizeMemberAmounts(g.memberAmounts);
         if (g.adjustment !== 0) {
           reconciledGroupIds.push(g.id);
         }
@@ -407,7 +509,10 @@
       unitPrice: unitPrice,
       totalBill: totalBill,
       roundedTotal: roundedTotal,
-      discrepancy: roundedTotal - totalBill,
+      fixedTotal: fixedTotal,
+      remainderPolicy: policy,
+      organizerBurden: organizerBurden,
+      discrepancy: roundedTotal + organizerBurden - totalBill,
       reconciledGroupIds: reconciledGroupIds,
       reconciledGroupId: reconciledGroupIds.length > 0 ? reconciledGroupIds[0] : null,
     };
@@ -428,12 +533,16 @@
     ROUNDING_METHOD: ROUNDING_METHOD,
     DEFAULT_ROUNDING_UNIT: DEFAULT_ROUNDING_UNIT,
     DEFAULT_ROUNDING_METHOD: DEFAULT_ROUNDING_METHOD,
+    REMAINDER_POLICY: REMAINDER_POLICY,
+    DEFAULT_REMAINDER_POLICY: DEFAULT_REMAINDER_POLICY,
+    DEFAULT_FIXED_AMOUNT_CONFIG: DEFAULT_FIXED_AMOUNT_CONFIG,
     getDynamicRoundingUnits: getDynamicRoundingUnits,
     roundAmount: roundAmount,
     resolveGroupsModeA: resolveGroupsModeA,
     resolveGroupsModeB: resolveGroupsModeB,
     resolveGroupsModeC: resolveGroupsModeC,
     resolveGroups: resolveGroups,
+    applyFixedAmount: applyFixedAmount,
     calculateSplit: calculateSplit,
   };
 })(window);

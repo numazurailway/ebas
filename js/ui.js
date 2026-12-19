@@ -39,6 +39,10 @@
       desiredRoundingUnit: calc.DEFAULT_ROUNDING_UNIT,
       customRoundingUnit: 500,
       roundingMethod: calc.DEFAULT_ROUNDING_METHOD,
+      fixedAmount: shallowCopy(calc.DEFAULT_FIXED_AMOUNT_CONFIG),
+      remainderPolicy: calc.DEFAULT_REMAINDER_POLICY,
+      // 幹事負担の上限（円）。null は上限なし
+      organizerLimit: null,
     };
   }
 
@@ -109,6 +113,16 @@
     };
   }
 
+  function normalizeFixedAmountConfig(config) {
+    var defaults = calc.DEFAULT_FIXED_AMOUNT_CONFIG;
+    config = config || {};
+    return {
+      enabled: Boolean(config.enabled),
+      gender: config.gender === 'male' || config.gender === 'female' ? config.gender : defaults.gender,
+      amount: typeof config.amount === 'number' && config.amount >= 0 ? Math.floor(config.amount) : defaults.amount,
+    };
+  }
+
   // ---- localStorage 永続化 ----
 
   function persistState() {
@@ -141,6 +155,11 @@
       }
       if (saved.customRoundingUnit) state.customRoundingUnit = saved.customRoundingUnit;
       if (saved.roundingMethod) state.roundingMethod = saved.roundingMethod;
+      if (saved.fixedAmount) state.fixedAmount = normalizeFixedAmountConfig(saved.fixedAmount);
+      if (saved.remainderPolicy === calc.REMAINDER_POLICY.ORGANIZER || saved.remainderPolicy === calc.REMAINDER_POLICY.MEMBERS) {
+        state.remainderPolicy = saved.remainderPolicy;
+      }
+      if (typeof saved.organizerLimit === 'number' && saved.organizerLimit >= 0) state.organizerLimit = saved.organizerLimit;
     } catch (e) {
       // 保存データが壊れている場合はデフォルト状態のまま続行する
     }
@@ -180,18 +199,55 @@
     });
 
     document.getElementById('discount-gender').value = state.modeConfigs.discount.discountedGender;
-    document.getElementById('discount-rate').value = Math.round(state.modeConfigs.discount.discountRate * 100);
+    var discountPercent = Math.round(state.modeConfigs.discount.discountRate * 100);
+    document.getElementById('discount-rate').value = discountPercent;
+    document.getElementById('discount-rate-slider').value = discountPercent;
     document.getElementById('fixed-weight-male').value = state.modeConfigs.fixed_weight.maleWeight;
+    document.getElementById('fixed-weight-male-slider').value = state.modeConfigs.fixed_weight.maleWeight;
     document.getElementById('fixed-weight-female').value = state.modeConfigs.fixed_weight.femaleWeight;
+    document.getElementById('fixed-weight-female-slider').value = state.modeConfigs.fixed_weight.femaleWeight;
     document.querySelectorAll('.matrix-weight').forEach(function (input) {
       var category = input.dataset.category;
       var gender = input.dataset.gender;
       input.value = state.modeConfigs.matrix.weights[category][gender];
     });
 
+    document.getElementById('fixed-amount-enabled').checked = state.fixedAmount.enabled;
+    document.getElementById('fixed-amount-config').hidden = !state.fixedAmount.enabled;
+    document.getElementById('fixed-amount-gender').value = state.fixedAmount.gender;
+    document.getElementById('fixed-amount-value').value = formatNumberWithCommas(state.fixedAmount.amount);
+
     updateRoundingUnitOptions();
     syncRoundingUnitControls();
     document.getElementById('select-rounding-method').value = state.roundingMethod;
+    document.getElementById('select-remainder-policy').value = state.remainderPolicy;
+    document.getElementById('input-organizer-limit').value =
+      state.organizerLimit === null ? '' : formatNumberWithCommas(state.organizerLimit);
+    syncRemainderPolicyControls();
+  }
+
+  function syncRemainderPolicyControls() {
+    var isOrganizer = state.remainderPolicy === calc.REMAINDER_POLICY.ORGANIZER;
+    document.getElementById('organizer-config').hidden = !isOrganizer;
+    document.getElementById('select-rounding-method').disabled = isOrganizer;
+    document.getElementById('rounding-method-hint').hidden = !isOrganizer;
+  }
+
+  /**
+   * スライダーと数値入力欄を相互に同期させる。どちらを操作しても onValue に数値が渡る。
+   */
+  function wireSliderPair(sliderId, numberId, onValue) {
+    var slider = document.getElementById(sliderId);
+    var numberInput = document.getElementById(numberId);
+    slider.addEventListener('input', function () {
+      numberInput.value = slider.value;
+      onValue(Number(slider.value) || 0);
+    });
+    numberInput.addEventListener('input', function () {
+      // 範囲外の値はスライダー側では端に寄るだけで、数値入力欄の値をそのまま使う
+      slider.value = numberInput.value;
+      onValue(Number(numberInput.value) || 0);
+    });
   }
 
   // ---- イベントハンドラ ----
@@ -380,16 +436,31 @@
       state.modeConfigs.discount.discountedGender = e.target.value;
       render();
     });
-    document.getElementById('discount-rate').addEventListener('input', function (e) {
-      state.modeConfigs.discount.discountRate = (Number(e.target.value) || 0) / 100;
+    wireSliderPair('discount-rate-slider', 'discount-rate', function (value) {
+      state.modeConfigs.discount.discountRate = value / 100;
       render();
     });
-    document.getElementById('fixed-weight-male').addEventListener('input', function (e) {
-      state.modeConfigs.fixed_weight.maleWeight = Number(e.target.value) || 0;
+    wireSliderPair('fixed-weight-male-slider', 'fixed-weight-male', function (value) {
+      state.modeConfigs.fixed_weight.maleWeight = value;
       render();
     });
-    document.getElementById('fixed-weight-female').addEventListener('input', function (e) {
-      state.modeConfigs.fixed_weight.femaleWeight = Number(e.target.value) || 0;
+    wireSliderPair('fixed-weight-female-slider', 'fixed-weight-female', function (value) {
+      state.modeConfigs.fixed_weight.femaleWeight = value;
+      render();
+    });
+
+    document.getElementById('fixed-amount-enabled').addEventListener('change', function (e) {
+      state.fixedAmount.enabled = e.target.checked;
+      document.getElementById('fixed-amount-config').hidden = !e.target.checked;
+      render();
+    });
+    document.getElementById('fixed-amount-gender').addEventListener('change', function (e) {
+      state.fixedAmount.gender = e.target.value;
+      render();
+    });
+    document.getElementById('fixed-amount-value').addEventListener('input', function (e) {
+      state.fixedAmount.amount = parseCommaNumber(e.target.value);
+      e.target.value = formatNumberWithCommas(state.fixedAmount.amount);
       render();
     });
     document.querySelectorAll('.matrix-weight').forEach(function (input) {
@@ -425,6 +496,17 @@
       state.roundingMethod = e.target.value;
       render();
     });
+    document.getElementById('select-remainder-policy').addEventListener('change', function (e) {
+      state.remainderPolicy = e.target.value;
+      syncRemainderPolicyControls();
+      render();
+    });
+    document.getElementById('input-organizer-limit').addEventListener('input', function (e) {
+      var text = String(e.target.value || '').replace(/[^0-9]/g, '');
+      state.organizerLimit = text === '' ? null : Number(text);
+      e.target.value = text === '' ? '' : formatNumberWithCommas(state.organizerLimit);
+      render();
+    });
   }
 
   // ---- 描画 ----
@@ -448,6 +530,17 @@
       .join(' + ');
   }
 
+  function describeSplitError(splitResult) {
+    switch (splitResult.error) {
+      case 'FIXED_EXCEEDS_TOTAL':
+        return '固定額の合計（' + formatYen(splitResult.fixedTotal) + '）が対象金額を超えています。固定額を見直してください。';
+      case 'NO_REMAINING_PAYERS':
+        return '固定額以外に負担する参加者がいないため、残りの ' + formatYen(splitResult.remainingBill) + ' を分けられません。';
+      default:
+        return '参加人数を入力してください（負担できる人数がいません）。';
+    }
+  }
+
   function buildResultTable(title, splitResult) {
     var wrapper = document.createElement('div');
     wrapper.className = 'result-block';
@@ -459,7 +552,7 @@
     if (!splitResult.ok) {
       var errorMsg = document.createElement('p');
       errorMsg.className = 'result-error';
-      errorMsg.textContent = '参加人数を入力してください（負担できる人数がいません）。';
+      errorMsg.textContent = describeSplitError(splitResult);
       wrapper.appendChild(errorMsg);
       return wrapper;
     }
@@ -475,7 +568,7 @@
       if (g.count === 0) return;
       var row = document.createElement('tr');
       row.innerHTML =
-        '<td>' + g.label + '</td>' +
+        '<td>' + g.label + (g.isFixed ? '（固定額）' : '') + '</td>' +
         '<td>' + g.count + '人</td>' +
         '<td>' + formatPerPersonCell(g) + '</td>' +
         '<td>' + formatYen(g.subtotal) + '</td>';
@@ -484,8 +577,18 @@
     table.appendChild(tbody);
 
     var tfoot = document.createElement('tfoot');
+    var isOrganizerPolicy = splitResult.remainderPolicy === calc.REMAINDER_POLICY.ORGANIZER;
+    if (isOrganizerPolicy) {
+      var collectedRow = document.createElement('tr');
+      collectedRow.innerHTML = '<td colspan="3">参加者からの徴収合計</td><td>' + formatYen(splitResult.roundedTotal) + '</td>';
+      tfoot.appendChild(collectedRow);
+      var organizerRow = document.createElement('tr');
+      organizerRow.className = 'result-organizer';
+      organizerRow.innerHTML = '<td colspan="3">幹事負担（端数）</td><td>' + formatYen(splitResult.organizerBurden) + '</td>';
+      tfoot.appendChild(organizerRow);
+    }
     var totalRow = document.createElement('tr');
-    totalRow.innerHTML = '<td colspan="3">合計（検算）</td><td>' + formatYen(splitResult.roundedTotal) + '</td>';
+    totalRow.innerHTML = '<td colspan="3">合計（検算）</td><td>' + formatYen(splitResult.roundedTotal + (splitResult.organizerBurden || 0)) + '</td>';
     tfoot.appendChild(totalRow);
     table.appendChild(tfoot);
 
@@ -506,6 +609,23 @@
       wrapper.appendChild(note);
     });
 
+    if (splitResult.fixedTotal > 0) {
+      var fixedNote = document.createElement('p');
+      fixedNote.className = 'result-note';
+      fixedNote.textContent =
+        '固定額: 合計 ' + formatYen(splitResult.fixedTotal) + '。残りの ' +
+        formatYen(splitResult.totalBill - splitResult.fixedTotal) + ' をほかの参加者で分けています。';
+      wrapper.appendChild(fixedNote);
+    }
+
+    if (isOrganizerPolicy && splitResult.organizerBurden > 0) {
+      var organizerNote = document.createElement('p');
+      organizerNote.className = 'result-note';
+      organizerNote.textContent =
+        '幹事負担: 端数の ' + formatYen(splitResult.organizerBurden) + ' は、幹事が自分の負担分とは別に支払います。';
+      wrapper.appendChild(organizerNote);
+    }
+
     var verify = document.createElement('p');
     verify.className = 'result-verify';
     verify.textContent = '過不足: ' + formatYen(splitResult.discrepancy);
@@ -520,16 +640,24 @@
     }
     var activeRoundingUnit = getActiveRoundingUnit();
     var calculationCounts = buildCalculationCounts();
-    var groups = calc.resolveGroups(state.genderMode, calculationCounts, state.modeConfigs[state.genderMode]);
-    var currentResult = calc.calculateSplit(groups, state.totalBill, activeRoundingUnit, state.roundingMethod);
+    var splitOptions = {
+      remainderPolicy: state.remainderPolicy,
+      organizerLimit: state.organizerLimit,
+    };
+    var groups = calc.applyFixedAmount(
+      calc.resolveGroups(state.genderMode, calculationCounts, state.modeConfigs[state.genderMode]),
+      state.fixedAmount
+    );
+    var currentResult = calc.calculateSplit(groups, state.totalBill, activeRoundingUnit, state.roundingMethod, splitOptions);
 
     var currentContainer = document.getElementById('results-current');
     currentContainer.innerHTML = '';
     currentContainer.appendChild(buildResultTable('現在の設定', currentResult));
 
-    var plans = plansModule.generateComparisonPlans(calculationCounts, state.totalBill, activeRoundingUnit, state.roundingMethod);
+    var plans = plansModule.generateComparisonPlans(calculationCounts, state.totalBill, activeRoundingUnit, state.roundingMethod, splitOptions);
     var plansContainer = document.getElementById('results-plans');
     plansContainer.innerHTML = '';
+    document.getElementById('results-plans-note').hidden = !state.fixedAmount.enabled;
     plans.forEach(function (plan) {
       plansContainer.appendChild(buildResultTable(plan.label, plan.result));
     });
