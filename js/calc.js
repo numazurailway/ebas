@@ -60,12 +60,13 @@
   // ---- 端数の負担方法 ----
   // MEMBERS: 端数処理で生じた差額を参加者1人ずつに配分し、徴収合計を対象金額に一致させる（従来の方式）
   // ORGANIZER: 1人あたりを切り捨て、不足分を幹事が負担する（上限を超える分だけ参加者に配分）
-  var REMAINDER_POLICY = { MEMBERS: 'members', ORGANIZER: 'organizer' };
+  // SURPLUS: 1人あたりを切り上げ、全員なるべく同じ額にする。集めすぎた分は余剰金とする
+  var REMAINDER_POLICY = { MEMBERS: 'members', ORGANIZER: 'organizer', SURPLUS: 'surplus' };
   var DEFAULT_REMAINDER_POLICY = REMAINDER_POLICY.MEMBERS;
 
   // ---- 固定額指定（任意） ----
-  // 指定した性別の負担者は、調整方式に関係なく1人あたり固定額を支払う
-  var DEFAULT_FIXED_AMOUNT_CONFIG = { enabled: false, gender: 'female', amount: 3000 };
+  // 固定額を新しく指定するときの初期値（円）
+  var DEFAULT_FIXED_AMOUNT = 3000;
 
 
   /**
@@ -124,59 +125,66 @@
 
   // ---- 性別調整方式ごとのリゾルバ（すべて DOM 非依存の純粋関数） ----
 
-  /**
-   * drink/no_drink/partial の3カテゴリ×2性別を、性別ごとの重み倍率から生成する共通ヘルパー。
-   * @param {Object} categoryGenderCounts
-   * @param {{male:number, female:number}} genderMultiplier
-   * @returns {Array<{id:string, label:string, count:number, weight:number}>}
-   */
   function buildPartialLabel(detail) {
     return CATEGORY_LABELS.partial + '（' + CATEGORY_LABELS[detail.category] + '）・' + GENDER_LABELS[detail.gender];
+  }
+
+  /**
+   * 途中参加グループの id。カテゴリ×性別ごとに1つなので、入力の並びに関係なく同じ id になる。
+   * （固定額指定などで id を保存するため、安定している必要がある）
+   */
+  function buildPartialGroupId(category, gender) {
+    return 'partial_' + category + '_' + gender;
   }
 
   function getPartialDetails(categoryGenderCounts) {
     return Array.isArray(categoryGenderCounts.partialDetails) ? categoryGenderCounts.partialDetails : [];
   }
 
-  function buildCategoryGenderGroups(categoryGenderCounts, genderMultiplier) {
+  /**
+   * drink/no_drink/partial の3カテゴリ×2性別のグループを作る共通ヘルパー。
+   * 途中参加の内訳（partialDetails）は、表示上わかりやすいよう元のカテゴリ×性別グループの直後に並べる。
+   * 末尾に無賃扱い（重み 0）グループを加える。
+   * @param {Object} categoryGenderCounts
+   * @param {function(string, string): number} weightFor (category, gender) → 重み。途中参加は category='partial'
+   * @returns {Array<{id:string, label:string, gender?:string, count:number, weight:number}>}
+   */
+  function buildGroups(categoryGenderCounts, weightFor) {
     var groups = [];
+    var partialDetails = getPartialDetails(categoryGenderCounts);
     var categories = [CATEGORY.DRINK, CATEGORY.NO_DRINK, CATEGORY.PARTIAL];
     var genders = ['male', 'female'];
     for (var i = 0; i < categories.length; i++) {
       var category = categories[i];
-      var baseWeight = BASE_CATEGORY_WEIGHT[category];
+      var counts = categoryGenderCounts[category] || { male: 0, female: 0 };
       for (var j = 0; j < genders.length; j++) {
         var gender = genders[j];
-        var counts = categoryGenderCounts[category] || { male: 0, female: 0 };
         groups.push({
           id: category + '_' + gender,
           label: CATEGORY_LABELS[category] + '・' + GENDER_LABELS[gender],
           gender: gender,
           count: counts[gender] || 0,
-          weight: baseWeight * genderMultiplier[gender],
+          weight: weightFor(category, gender),
+        });
+        partialDetails.forEach(function (detail) {
+          if (detail.category !== category || detail.gender !== gender) return;
+          groups.push({
+            id: buildPartialGroupId(detail.category, detail.gender),
+            label: buildPartialLabel(detail),
+            gender: detail.gender,
+            count: detail.count || 0,
+            weight: weightFor(CATEGORY.PARTIAL, detail.gender),
+          });
         });
       }
     }
-
-    getPartialDetails(categoryGenderCounts).forEach(function (detail, index) {
-      groups.push({
-        id: 'partial_' + detail.category + '_' + detail.gender + '_' + index,
-        label: buildPartialLabel(detail),
-        gender: detail.gender,
-        count: detail.count || 0,
-        weight: BASE_CATEGORY_WEIGHT.partial * genderMultiplier[detail.gender],
-      });
-    });
-    return groups;
-  }
-
-  function buildNoChargeGroup(categoryGenderCounts) {
-    return {
+    groups.push({
       id: CATEGORY.NO_CHARGE,
       label: CATEGORY_LABELS.no_charge,
       count: categoryGenderCounts.no_charge || 0,
       weight: 0,
-    };
+    });
+    return groups;
   }
 
   /**
@@ -186,9 +194,9 @@
     var cfg = discountConfig || DEFAULT_DISCOUNT_CONFIG;
     var multiplier = { male: 1, female: 1 };
     multiplier[cfg.discountedGender] = 1 - cfg.discountRate;
-    var groups = buildCategoryGenderGroups(categoryGenderCounts, multiplier);
-    groups.push(buildNoChargeGroup(categoryGenderCounts));
-    return groups;
+    return buildGroups(categoryGenderCounts, function (category, gender) {
+      return BASE_CATEGORY_WEIGHT[category] * multiplier[gender];
+    });
   }
 
   /**
@@ -197,9 +205,9 @@
   function resolveGroupsModeB(categoryGenderCounts, fixedWeightConfig) {
     var cfg = fixedWeightConfig || DEFAULT_FIXED_GENDER_WEIGHT;
     var multiplier = { male: cfg.maleWeight, female: cfg.femaleWeight };
-    var groups = buildCategoryGenderGroups(categoryGenderCounts, multiplier);
-    groups.push(buildNoChargeGroup(categoryGenderCounts));
-    return groups;
+    return buildGroups(categoryGenderCounts, function (category, gender) {
+      return BASE_CATEGORY_WEIGHT[category] * multiplier[gender];
+    });
   }
 
   /**
@@ -207,35 +215,9 @@
    */
   function resolveGroupsModeC(categoryGenderCounts, matrixConfig) {
     var cfg = matrixConfig || DEFAULT_CATEGORY_GENDER_MATRIX;
-    var groups = [];
-    var categories = [CATEGORY.DRINK, CATEGORY.NO_DRINK, CATEGORY.PARTIAL];
-    var genders = ['male', 'female'];
-    for (var i = 0; i < categories.length; i++) {
-      var category = categories[i];
-      var counts = categoryGenderCounts[category] || { male: 0, female: 0 };
-      var cellWeights = cfg.weights[category];
-      for (var j = 0; j < genders.length; j++) {
-        var gender = genders[j];
-        groups.push({
-          id: category + '_' + gender,
-          label: CATEGORY_LABELS[category] + '・' + GENDER_LABELS[gender],
-          gender: gender,
-          count: counts[gender] || 0,
-          weight: cellWeights[gender],
-        });
-      }
-    }
-    getPartialDetails(categoryGenderCounts).forEach(function (detail, index) {
-      groups.push({
-        id: 'partial_' + detail.category + '_' + detail.gender + '_' + index,
-        label: buildPartialLabel(detail),
-        gender: detail.gender,
-        count: detail.count || 0,
-        weight: cfg.weights.partial[detail.gender],
-      });
+    return buildGroups(categoryGenderCounts, function (category, gender) {
+      return cfg.weights[category][gender];
     });
-    groups.push(buildNoChargeGroup(categoryGenderCounts));
-    return groups;
   }
 
   /**
@@ -255,26 +237,26 @@
   }
 
   /**
-   * 固定額指定を適用する。指定した性別で負担のある（重み > 0 の）グループに fixedAmount を付ける。
-   * 無賃扱い（重み 0）は対象外。元の配列は変更せず、新しい配列を返す。
+   * 固定額指定を適用する。fixedAmounts に id があるグループに fixedAmount を付ける。
+   * 重みが 0 のグループ（例: 方式Bで女性の重みを 0 にした場合）でも、指定した固定額を優先する。
+   * 無賃扱いは常に対象外。元の配列は変更せず、新しい配列を返す。
    * @param {Array} groups resolveGroups の戻り値
-   * @param {{enabled:boolean, gender:string, amount:number}} fixedConfig
+   * @param {Object<string, number>} fixedAmounts グループ id → 1人あたり固定額（円）
    * @returns {Array}
    */
-  function applyFixedAmount(groups, fixedConfig) {
-    if (!fixedConfig || !fixedConfig.enabled) {
+  function applyFixedAmounts(groups, fixedAmounts) {
+    if (!fixedAmounts) {
       return groups;
     }
-    var amount = Math.max(0, Math.floor(Number(fixedConfig.amount) || 0));
     return groups.map(function (g) {
-      if (g.gender !== fixedConfig.gender || !(g.weight > 0)) {
+      if (!Object.prototype.hasOwnProperty.call(fixedAmounts, g.id) || g.id === CATEGORY.NO_CHARGE) {
         return g;
       }
       var copy = {};
       for (var key in g) {
         if (Object.prototype.hasOwnProperty.call(g, key)) copy[key] = g[key];
       }
-      copy.fixedAmount = amount;
+      copy.fixedAmount = Math.max(0, Math.floor(Number(fixedAmounts[g.id]) || 0));
       return copy;
     });
   }
@@ -385,7 +367,8 @@
    *     徴収合計は常に対象金額と一致する。
    *   - ORGANIZER: 1人あたりを単位で切り捨て、不足分を幹事が負担する（organizerBurden）。
    *     options.organizerLimit（円）を指定した場合、上限を超える分だけ MEMBERS と同じ方法で参加者に配分する。
-   * - どちらの場合も「1人あたり×人数」の合計は小計と一致する
+   *   - SURPLUS: 1人あたりを単位で切り上げ、グループ内は全員同じ額にする。集めすぎた分は余剰金（surplus）とする。
+   * - いずれの場合も「1人あたり×人数」の合計は小計と一致する
    *   （1グループ内で金額が複数種類になる場合は groups[].perPersonAmounts に内訳を持つ）。
    *
    * @param {Array<{id, label, count, weight, fixedAmount?}>} groups
@@ -393,15 +376,18 @@
    * @param {number} [roundingUnit]
    * @param {string} [roundingMethod]
    * @param {{remainderPolicy?:string, organizerLimit?:number|null}} [options]
-   * @returns {{ok:boolean, error?:string, groups?:Array, unitPrice?:number, totalBill?:number, roundedTotal?:number, organizerBurden?:number, fixedTotal?:number, discrepancy?:number, reconciledGroupIds?:Array<string>, reconciledGroupId?:string|null}}
+   * @returns {{ok:boolean, error?:string, groups?:Array, unitPrice?:number, totalBill?:number, roundedTotal?:number, organizerBurden?:number, surplus?:number, fixedTotal?:number, discrepancy?:number, reconciledGroupIds?:Array<string>, reconciledGroupId?:string|null}}
    */
   function calculateSplit(groups, totalBill, roundingUnit, roundingMethod, options) {
     var unit = roundingUnit || DEFAULT_ROUNDING_UNIT;
     var opts = options || {};
     var policy = opts.remainderPolicy || DEFAULT_REMAINDER_POLICY;
     var isOrganizerPolicy = policy === REMAINDER_POLICY.ORGANIZER;
-    // 幹事負担では集めすぎを防ぐため、常に切り捨てる
-    var method = isOrganizerPolicy ? ROUNDING_METHOD.DOWN : roundingMethod || DEFAULT_ROUNDING_METHOD;
+    var isSurplusPolicy = policy === REMAINDER_POLICY.SURPLUS;
+    // 幹事負担では集めすぎを防ぐため常に切り捨て、余剰を出す方式では不足を防ぐため常に切り上げる
+    var method = roundingMethod || DEFAULT_ROUNDING_METHOD;
+    if (isOrganizerPolicy) method = ROUNDING_METHOD.DOWN;
+    if (isSurplusPolicy) method = ROUNDING_METHOD.UP;
     var organizerLimit = opts.organizerLimit;
     var hasOrganizerLimit = typeof organizerLimit === 'number' && isFinite(organizerLimit) && organizerLimit >= 0;
 
@@ -465,8 +451,13 @@
     }, 0);
     var diff = totalBill - roundedTotalBeforeReconcile;
     var organizerBurden = 0;
+    var surplus = 0;
 
-    if (isOrganizerPolicy) {
+    if (isSurplusPolicy) {
+      // 切り上げなので diff <= 0（集めすぎ）。配分せず、そのまま余剰金とする。
+      // diff が 0 のとき -0 にならないようにする（表示が「-0円」になるため）
+      surplus = diff < 0 ? -diff : 0;
+    } else if (isOrganizerPolicy) {
       // 切り捨てなので diff >= 0（不足分）。上限を超える分だけ参加者へ配分し、残りを幹事が負担する。
       var toDistribute = 0;
       if (hasOrganizerLimit && diff > organizerLimit) {
@@ -512,7 +503,8 @@
       fixedTotal: fixedTotal,
       remainderPolicy: policy,
       organizerBurden: organizerBurden,
-      discrepancy: roundedTotal + organizerBurden - totalBill,
+      surplus: surplus,
+      discrepancy: roundedTotal + organizerBurden - surplus - totalBill,
       reconciledGroupIds: reconciledGroupIds,
       reconciledGroupId: reconciledGroupIds.length > 0 ? reconciledGroupIds[0] : null,
     };
@@ -535,14 +527,15 @@
     DEFAULT_ROUNDING_METHOD: DEFAULT_ROUNDING_METHOD,
     REMAINDER_POLICY: REMAINDER_POLICY,
     DEFAULT_REMAINDER_POLICY: DEFAULT_REMAINDER_POLICY,
-    DEFAULT_FIXED_AMOUNT_CONFIG: DEFAULT_FIXED_AMOUNT_CONFIG,
+    DEFAULT_FIXED_AMOUNT: DEFAULT_FIXED_AMOUNT,
     getDynamicRoundingUnits: getDynamicRoundingUnits,
     roundAmount: roundAmount,
     resolveGroupsModeA: resolveGroupsModeA,
     resolveGroupsModeB: resolveGroupsModeB,
     resolveGroupsModeC: resolveGroupsModeC,
     resolveGroups: resolveGroups,
-    applyFixedAmount: applyFixedAmount,
+    buildPartialGroupId: buildPartialGroupId,
+    applyFixedAmounts: applyFixedAmounts,
     calculateSplit: calculateSplit,
   };
 })(window);

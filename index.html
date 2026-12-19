@@ -18,7 +18,7 @@
     <span class="app-title-en">Event Bill Assessment System</span>
   </div>
   <div class="app-header-actions">
-    <span class="app-version">v1.0</span>
+    <span class="app-version">v1.1</span>
     <button type="button" id="button-reset-all" class="btn-reset-all">リセット</button>
   </div>
 </header>
@@ -40,16 +40,16 @@
       <label class="partial-toggle"><input type="checkbox" data-role="partial-toggle"> 途中参加者を考慮</label>
       <div class="counter">
         <button type="button" class="btn-decrement" aria-label="アルコールあり・男性の人数を減らす">−</button>
-        <span class="count-value" data-role="count-display">0</span>
+        <input type="text" class="count-value" data-role="count-display" inputmode="numeric" pattern="[0-9]*" value="0" autocomplete="off" aria-label="アルコールあり・男性の人数">
         <button type="button" class="btn-increment" aria-label="アルコールあり・男性の人数を増やす">＋</button>
       </div>
     </div>
     <div class="count-row count-row--partial" data-category="drink" data-gender="male" data-partial="true" hidden>
-      <span class="count-label">アルコールあり・男性(途中参加)</span>
+      <span class="count-label">うち途中参加</span>
       <div class="counter">
-        <button type="button" class="btn-decrement" aria-label="アルコールあり・男性（途中参加）の人数を減らす">−</button>
-        <span class="count-value" data-role="count-display">0</span>
-        <button type="button" class="btn-increment" aria-label="アルコールあり・男性（途中参加）の人数を増やす">＋</button>
+        <button type="button" class="btn-decrement" aria-label="アルコールあり・男性のうち途中参加の人数を減らす">−</button>
+        <input type="text" class="count-value" data-role="count-display" inputmode="numeric" pattern="[0-9]*" value="0" autocomplete="off" aria-label="アルコールあり・男性のうち途中参加の人数">
+        <button type="button" class="btn-increment" aria-label="アルコールあり・男性のうち途中参加の人数を増やす">＋</button>
       </div>
     </div>
     <div class="count-row" data-category="drink" data-gender="female">
@@ -57,16 +57,16 @@
       <label class="partial-toggle"><input type="checkbox" data-role="partial-toggle"> 途中参加者を考慮</label>
       <div class="counter">
         <button type="button" class="btn-decrement" aria-label="アルコールあり・女性の人数を減らす">−</button>
-        <span class="count-value" data-role="count-display">0</span>
+        <input type="text" class="count-value" data-role="count-display" inputmode="numeric" pattern="[0-9]*" value="0" autocomplete="off" aria-label="アルコールあり・女性の人数">
         <button type="button" class="btn-increment" aria-label="アルコールあり・女性の人数を増やす">＋</button>
       </div>
     </div>
     <div class="count-row count-row--partial" data-category="drink" data-gender="female" data-partial="true" hidden>
-      <span class="count-label">アルコールあり・女性(途中参加)</span>
+      <span class="count-label">うち途中参加</span>
       <div class="counter">
-        <button type="button" class="btn-decrement" aria-label="アルコールあり・女性（途中参加）の人数を減らす">−</button>
-        <span class="count-value" data-role="count-display">0</span>
-        <button type="button" class="btn-increment" aria-label="アルコールあり・女性（途中参加）の人数を増やす">＋</button>
+        <button type="button" class="btn-decrement" aria-label="アルコールあり・女性のうち途中参加の人数を減らす">−</button>
+        <input type="text" class="count-value" data-role="count-display" inputmode="numeric" pattern="[0-9]*" value="0" autocomplete="off" aria-label="アルコールあり・女性のうち途中参加の人数">
+        <button type="button" class="btn-increment" aria-label="アルコールあり・女性のうち途中参加の人数を増やす">＋</button>
       </div>
     </div>
     <div class="count-row" data-category="no_drink" data-gender="male">
@@ -74,16 +74,16 @@
       <label class="partial-toggle"><input type="checkbox" data-role="partial-toggle"> 途中参加者を考慮</label>
       <div class="counter">
         <button type="button" class="btn-decrement" aria-label="アルコールなし・男性の人数を減らす">−</button>
-        <span class="count-value" data-role="count-display">0</span>
+        <input type="text" class="count-value" data-role="count-display" inputmode="numeric" pattern="[0-9]*" value="0" autocomplete="off" aria-label="アルコールなし・男性の人数">
         <button type="button" class="btn-increment" aria-label="アルコールなし・男性の人数を増やす">＋</button>
       </div>
     </div>
     <div class="count-row count-row--partial" data-category="no_drink" data-gender="male" data-partial="true" hidden>
-      <span class="count-label">アルコールなし・男性(途中参加)</span>
+      <span class="count-label">うち途中参加</span>
       <div class="counter">
-        <button type="button" class="btn-decrement" aria-label="アルコールなし・男性（途中参加）の人数を減らす">−</button>
-        <span class="count-value" data-role="count-display">0</span>
-        <button type="button" class="btn-increment" aria-label="アルコールなし・男性（途中参加）の人数を増やす">＋</button>
+        <button type="button" class="btn-decrement" aria-label="アルコールなし・男性のうち途中参加の人数を減らす">−</button>
+        <input type="text" class="count-value" data-role="count-display" inputmode="numeric" pattern="[0-9]*" value="0" autocomplete="off" aria-label="アルコールなし・男性のうち途中参加の人数">
+        <button type="button" class="btn-increment" aria-label="アルコールなし・男性のうち途中参加の人数を増やす">＋</button>
       </div>
     </div>
     <div class="count-row" data-category="no_drink" data-gender="female">
@@ -91,23 +91,23 @@
       <label class="partial-toggle"><input type="checkbox" data-role="partial-toggle"> 途中参加者を考慮</label>
       <div class="counter">
         <button type="button" class="btn-decrement" aria-label="アルコールなし・女性の人数を減らす">−</button>
-        <span class="count-value" data-role="count-display">0</span>
+        <input type="text" class="count-value" data-role="count-display" inputmode="numeric" pattern="[0-9]*" value="0" autocomplete="off" aria-label="アルコールなし・女性の人数">
         <button type="button" class="btn-increment" aria-label="アルコールなし・女性の人数を増やす">＋</button>
       </div>
     </div>
     <div class="count-row count-row--partial" data-category="no_drink" data-gender="female" data-partial="true" hidden>
-      <span class="count-label">アルコールなし・女性(途中参加)</span>
+      <span class="count-label">うち途中参加</span>
       <div class="counter">
-        <button type="button" class="btn-decrement" aria-label="アルコールなし・女性（途中参加）の人数を減らす">−</button>
-        <span class="count-value" data-role="count-display">0</span>
-        <button type="button" class="btn-increment" aria-label="アルコールなし・女性（途中参加）の人数を増やす">＋</button>
+        <button type="button" class="btn-decrement" aria-label="アルコールなし・女性のうち途中参加の人数を減らす">−</button>
+        <input type="text" class="count-value" data-role="count-display" inputmode="numeric" pattern="[0-9]*" value="0" autocomplete="off" aria-label="アルコールなし・女性のうち途中参加の人数">
+        <button type="button" class="btn-increment" aria-label="アルコールなし・女性のうち途中参加の人数を増やす">＋</button>
       </div>
     </div>
     <div class="count-row" data-category="no_charge">
       <span class="count-label">無賃扱い</span>
       <div class="counter">
         <button type="button" class="btn-decrement" aria-label="無賃扱いの人数を減らす">−</button>
-        <span class="count-value" data-role="count-display">0</span>
+        <input type="text" class="count-value" data-role="count-display" inputmode="numeric" pattern="[0-9]*" value="0" autocomplete="off" aria-label="無賃扱いの人数">
         <button type="button" class="btn-increment" aria-label="無賃扱いの人数を増やす">＋</button>
       </div>
     </div>
@@ -182,21 +182,9 @@
 
     <fieldset class="option-block">
       <legend>固定額指定（任意）</legend>
-      <label class="check-row"><input type="checkbox" id="fixed-amount-enabled"> 一部の参加者の金額を固定する</label>
-      <div id="fixed-amount-config" hidden>
-        <div class="form-row">
-          <label for="fixed-amount-gender">固定額の対象</label>
-          <select id="fixed-amount-gender">
-            <option value="female" selected>女性</option>
-            <option value="male">男性</option>
-          </select>
-        </div>
-        <div class="form-row">
-          <label for="fixed-amount-value">1人あたり固定額（円）</label>
-          <input type="text" id="fixed-amount-value" inputmode="numeric" pattern="[0-9,]*" value="3,000" autocomplete="off">
-        </div>
-        <p class="form-hint">対象の性別の参加者（無賃扱いを除く）は、調整方式に関係なくこの金額になります。対象金額から固定額の合計を引いた残りを、ほかの参加者で上の調整方式により分けます。</p>
-      </div>
+      <p class="form-hint">金額を固定したい区分にチェックを入れ、1人あたりの金額を入力してください。対象金額から固定額の合計を引いた残りを、ほかの参加者で上の調整方式により分けます。</p>
+      <div id="fixed-amount-list" class="fixed-amount-list"></div>
+      <p id="fixed-amount-empty" class="form-hint">参加者数を入力すると、区分ごとに固定額を指定できます。</p>
     </fieldset>
   </section>
 
@@ -224,12 +212,13 @@
         <option value="nearest" selected>四捨五入</option>
       </select>
     </div>
-    <p id="rounding-method-hint" class="form-hint" hidden>「幹事が負担」では、1人あたりを常に切り捨てます。</p>
+    <p id="rounding-method-hint" class="form-hint" hidden></p>
     <div class="form-row">
       <label for="select-remainder-policy">端数の負担</label>
       <select id="select-remainder-policy">
         <option value="members" selected>参加者で調整</option>
         <option value="organizer">幹事が負担</option>
+        <option value="surplus">余剰を出す</option>
       </select>
     </div>
     <div id="organizer-config" hidden>
@@ -239,15 +228,19 @@
       </div>
       <p class="form-hint">1人あたりを処理単位で切り捨て、足りない分を幹事がまとめて支払います（例：幹事がクレジットカードで支払いポイントを得る場合）。上限を超える分は、参加者で調整します。空欄の場合は上限なしです。</p>
     </div>
+    <p id="surplus-hint" class="form-hint" hidden>1人あたりを処理単位で切り上げ、同じ区分の人は全員同じ額にします。集めすぎた分は余剰金になります（例：次回への繰越、寄付、幹事の取り分）。</p>
   </section>
 
   <section id="section-results" aria-labelledby="section-results-heading">
     <h2 id="section-results-heading">5. 算定結果</h2>
     <h3>現在の設定</h3>
     <div id="results-current"></div>
-    <h3>比較案</h3>
-    <p id="results-plans-note" class="form-hint" hidden>※比較案は性別の重みだけを変えた参考案のため、固定額指定は適用していません。</p>
-    <div id="results-plans"></div>
+    <details class="plans-details">
+      <summary>比較案（参考）を表示</summary>
+      <p class="form-hint">性別の重みだけを変えた参考案です。精算には「現在の設定」の結果を使ってください。</p>
+      <p id="results-plans-note" class="form-hint" hidden>※比較案には固定額指定は適用していません。</p>
+      <div id="results-plans"></div>
+    </details>
   </section>
 </main>
 

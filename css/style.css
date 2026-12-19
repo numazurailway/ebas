@@ -223,6 +223,87 @@ section h3 {
   accent-color: var(--color-accent);
 }
 
+.fixed-amount-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.fixed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--color-gray-100);
+}
+
+.fixed-row:last-child {
+  border-bottom: none;
+}
+
+.fixed-row .check-row {
+  flex: 1 1 auto;
+}
+
+.fixed-row__amount {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+}
+
+.fixed-row__amount input {
+  width: 6.5rem;
+  min-height: var(--tap-target-min);
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--color-gray-300);
+  border-radius: var(--radius-sm);
+  font-size: 1rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.fixed-row__amount input:disabled {
+  background: var(--color-gray-100);
+  color: #8a8f97;
+}
+
+.plans-details {
+  border: 1px solid var(--color-gray-300);
+  border-radius: var(--radius-sm);
+  margin-top: 1rem;
+}
+
+.plans-details > summary {
+  min-height: var(--tap-target-min);
+  display: flex;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  cursor: pointer;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--color-navy-700);
+  background: var(--color-gray-100);
+}
+
+.plans-details[open] > summary {
+  border-bottom: 1px solid var(--color-gray-300);
+}
+
+.plans-details > :not(summary) {
+  margin-left: 0.75rem;
+  margin-right: 0.75rem;
+}
+
+.plans-details > #results-plans {
+  margin-bottom: 0.75rem;
+}
+
+.per-person-line {
+  display: block;
+  white-space: nowrap;
+}
+
 .form-hint {
   margin: 0.25rem 0 0.5rem;
   font-size: 0.8rem;
@@ -239,6 +320,18 @@ section h3 {
 
 .count-row:last-child {
   border-bottom: none;
+}
+
+.count-row--partial {
+  /* 途中参加は上の行の内数なので、1段右に下げて表示する */
+  margin-left: 1.25rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--color-gray-300);
+}
+
+.count-row--partial .count-label {
+  font-size: 0.85rem;
+  color: var(--color-navy-700);
 }
 
 .count-row--partial .counter {
@@ -269,6 +362,8 @@ section h3 {
 
 .btn-decrement,
 .btn-increment {
+  /* 連続タップでダブルタップズームが起きないようにする */
+  touch-action: manipulation;
   min-width: var(--tap-target-min);
   min-height: var(--tap-target-min);
   border: 1px solid var(--color-gray-300);
@@ -285,9 +380,16 @@ section h3 {
 }
 
 .count-value {
-  min-width: 2rem;
+  width: 3.5rem;
+  min-height: var(--tap-target-min);
+  padding: 0.25rem;
+  border: 1px solid var(--color-gray-300);
+  border-radius: var(--radius-sm);
+  /* 16px 未満だと iOS Safari がフォーカス時にズームするため 1rem を保つ */
+  font-size: 1rem;
   text-align: center;
   font-variant-numeric: tabular-nums;
+  color: var(--color-navy-900);
 }
 
 .mode-selector {
@@ -377,7 +479,8 @@ section h3 {
   font-size: 0.8rem;
 }
 
-.result-table tfoot tr.result-organizer td {
+.result-table tfoot tr.result-organizer td,
+.result-table tfoot tr.result-surplus td {
   color: var(--color-navy-900);
   background: #e8eef7;
 }
@@ -493,8 +596,13 @@ section h3 {
     min-height: 32px;
   }
 
+  .count-row--partial {
+    flex-wrap: nowrap;
+  }
+
   .count-row--partial .count-label {
-    flex: 1 1 calc(100% - 10rem);
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
   .app-title-en {

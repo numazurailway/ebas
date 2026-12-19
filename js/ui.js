@@ -9,6 +9,23 @@
   var plansModule = global.EBAS.plans;
 
   var STORAGE_KEY = 'ebas_state_v1';
+  // 保存データの人数の形式。2 = 途中参加の人数は元の区分の人数に含まれる（内数）
+  var COUNTS_VERSION = 2;
+  var MAX_COUNT = 999;
+  var COUNT_CATEGORIES = ['drink', 'no_drink'];
+  var GENDERS = ['male', 'female'];
+
+  // 固定額を指定できる区分（グループ id）。calc.js のグループの並びに合わせる
+  var FIXED_TARGET_IDS = [];
+  COUNT_CATEGORIES.forEach(function (category) {
+    GENDERS.forEach(function (gender) {
+      FIXED_TARGET_IDS.push(category + '_' + gender);
+      FIXED_TARGET_IDS.push(calc.buildPartialGroupId(category, gender));
+    });
+  });
+
+  // 直近の「現在の設定」の結果（固定額の初期値に使う）
+  var lastCurrentResult = null;
 
   var state = createInitialState();
 
@@ -39,7 +56,9 @@
       desiredRoundingUnit: calc.DEFAULT_ROUNDING_UNIT,
       customRoundingUnit: 500,
       roundingMethod: calc.DEFAULT_ROUNDING_METHOD,
-      fixedAmount: shallowCopy(calc.DEFAULT_FIXED_AMOUNT_CONFIG),
+      countsVersion: COUNTS_VERSION,
+      // グループ id → { enabled, amount }
+      fixedAmounts: {},
       remainderPolicy: calc.DEFAULT_REMAINDER_POLICY,
       // 幹事負担の上限（円）。null は上限なし
       organizerLimit: null,
@@ -113,14 +132,53 @@
     };
   }
 
-  function normalizeFixedAmountConfig(config) {
-    var defaults = calc.DEFAULT_FIXED_AMOUNT_CONFIG;
-    config = config || {};
-    return {
-      enabled: Boolean(config.enabled),
-      gender: config.gender === 'male' || config.gender === 'female' ? config.gender : defaults.gender,
-      amount: typeof config.amount === 'number' && config.amount >= 0 ? Math.floor(config.amount) : defaults.amount,
-    };
+  function normalizeFixedAmounts(saved) {
+    var normalized = {};
+    if (!saved || typeof saved !== 'object') return normalized;
+    FIXED_TARGET_IDS.forEach(function (id) {
+      var entry = saved[id];
+      if (!entry || typeof entry !== 'object') return;
+      normalized[id] = {
+        enabled: Boolean(entry.enabled),
+        amount: typeof entry.amount === 'number' && entry.amount >= 0 ? Math.floor(entry.amount) : calc.DEFAULT_FIXED_AMOUNT,
+      };
+    });
+    return normalized;
+  }
+
+  /**
+   * 旧形式（性別単位の固定額 { enabled, gender, amount }）を区分ごとの固定額に変換する。
+   */
+  function migrateGenderFixedAmount(old) {
+    var converted = {};
+    if (!old || !old.enabled || (old.gender !== 'male' && old.gender !== 'female')) return converted;
+    var amount = typeof old.amount === 'number' && old.amount >= 0 ? Math.floor(old.amount) : calc.DEFAULT_FIXED_AMOUNT;
+    COUNT_CATEGORIES.forEach(function (category) {
+      converted[category + '_' + old.gender] = { enabled: true, amount: amount };
+      converted[calc.buildPartialGroupId(category, old.gender)] = { enabled: true, amount: amount };
+    });
+    return converted;
+  }
+
+  /**
+   * 旧形式では途中参加の人数を元の区分の人数とは別に数えていたため、元の区分の人数に足して内数にする。
+   */
+  function migratePartialCountsToInclusive() {
+    COUNT_CATEGORIES.forEach(function (category) {
+      GENDERS.forEach(function (gender) {
+        if (!state.partialParticipation[category][gender]) return;
+        state.categoryGenderCounts[category][gender] += state.partialCounts[category][gender];
+      });
+    });
+  }
+
+  function clampPartialCounts() {
+    COUNT_CATEGORIES.forEach(function (category) {
+      GENDERS.forEach(function (gender) {
+        var total = state.categoryGenderCounts[category][gender];
+        state.partialCounts[category][gender] = Math.min(state.partialCounts[category][gender], total);
+      });
+    });
   }
 
   // ---- localStorage 永続化 ----
@@ -155,8 +213,15 @@
       }
       if (saved.customRoundingUnit) state.customRoundingUnit = saved.customRoundingUnit;
       if (saved.roundingMethod) state.roundingMethod = saved.roundingMethod;
-      if (saved.fixedAmount) state.fixedAmount = normalizeFixedAmountConfig(saved.fixedAmount);
-      if (saved.remainderPolicy === calc.REMAINDER_POLICY.ORGANIZER || saved.remainderPolicy === calc.REMAINDER_POLICY.MEMBERS) {
+      if (saved.countsVersion !== COUNTS_VERSION && saved.partialCounts) migratePartialCountsToInclusive();
+      clampPartialCounts();
+      if (saved.fixedAmounts) {
+        state.fixedAmounts = normalizeFixedAmounts(saved.fixedAmounts);
+      } else if (saved.fixedAmount) {
+        state.fixedAmounts = migrateGenderFixedAmount(saved.fixedAmount);
+      }
+      var policies = Object.keys(calc.REMAINDER_POLICY).map(function (key) { return calc.REMAINDER_POLICY[key]; });
+      if (policies.indexOf(saved.remainderPolicy) !== -1) {
         state.remainderPolicy = saved.remainderPolicy;
       }
       if (typeof saved.organizerLimit === 'number' && saved.organizerLimit >= 0) state.organizerLimit = saved.organizerLimit;
@@ -171,9 +236,32 @@
     return amount.toLocaleString('ja-JP');
   }
 
+  /**
+   * 全角数字（０〜９）を半角に直し、数字以外を取り除いた文字列を返す。
+   * 日本語入力（IME）が全角のままでも数字を入力できるようにするため。
+   */
+  function extractDigits(value) {
+    return String(value || '')
+      .replace(/[０-９]/g, function (ch) {
+        return String.fromCharCode(ch.charCodeAt(0) - 0xfee0);
+      })
+      .replace(/[^0-9]/g, '');
+  }
+
   function parseCommaNumber(value) {
-    var numericText = String(value || '').replace(/,/g, '').replace(/[^0-9]/g, '');
-    return Number(numericText) || 0;
+    return Number(extractDigits(value)) || 0;
+  }
+
+  /**
+   * 数値入力欄の input イベントを登録する。IME で変換中（isComposing）は値を書き換えず、
+   * 変換が確定したとき（compositionend）に処理する。
+   */
+  function onNumericInput(el, handler) {
+    el.addEventListener('input', function (e) {
+      if (e.isComposing) return;
+      handler(e);
+    });
+    el.addEventListener('compositionend', handler);
   }
 
   // ---- フォームへの初期値反映（保存状態の復元用） ----
@@ -188,7 +276,7 @@
       var isPartialRow = row.dataset.partial === 'true';
       var value = isPartialRow ? state.partialCounts[category][gender] : (gender ? state.categoryGenderCounts[category][gender] : state.categoryGenderCounts[category]);
       var partialToggle = row.querySelector('[data-role="partial-toggle"]');
-      display.textContent = value;
+      display.value = value;
       if (partialToggle) partialToggle.checked = Boolean(state.partialParticipation[category][gender]);
       if (isPartialRow) row.hidden = !state.partialParticipation[category][gender];
     });
@@ -212,10 +300,7 @@
       input.value = state.modeConfigs.matrix.weights[category][gender];
     });
 
-    document.getElementById('fixed-amount-enabled').checked = state.fixedAmount.enabled;
-    document.getElementById('fixed-amount-config').hidden = !state.fixedAmount.enabled;
-    document.getElementById('fixed-amount-gender').value = state.fixedAmount.gender;
-    document.getElementById('fixed-amount-value').value = formatNumberWithCommas(state.fixedAmount.amount);
+    syncFixedAmountRowsFromState();
 
     updateRoundingUnitOptions();
     syncRoundingUnitControls();
@@ -228,9 +313,106 @@
 
   function syncRemainderPolicyControls() {
     var isOrganizer = state.remainderPolicy === calc.REMAINDER_POLICY.ORGANIZER;
+    var isSurplus = state.remainderPolicy === calc.REMAINDER_POLICY.SURPLUS;
     document.getElementById('organizer-config').hidden = !isOrganizer;
-    document.getElementById('select-rounding-method').disabled = isOrganizer;
-    document.getElementById('rounding-method-hint').hidden = !isOrganizer;
+    document.getElementById('surplus-hint').hidden = !isSurplus;
+    document.getElementById('select-rounding-method').disabled = isOrganizer || isSurplus;
+    var methodHint = document.getElementById('rounding-method-hint');
+    methodHint.hidden = !(isOrganizer || isSurplus);
+    methodHint.textContent = isOrganizer
+      ? '「幹事が負担」では、1人あたりを常に切り捨てます。'
+      : '「余剰を出す」では、1人あたりを常に切り上げます。';
+  }
+
+  // ---- 固定額指定（区分ごと） ----
+
+  function getFixedEntry(id) {
+    return state.fixedAmounts[id] || { enabled: false, amount: calc.DEFAULT_FIXED_AMOUNT };
+  }
+
+  function buildFixedAmountRows() {
+    var list = document.getElementById('fixed-amount-list');
+    FIXED_TARGET_IDS.forEach(function (id) {
+      var row = document.createElement('div');
+      row.className = 'fixed-row';
+      row.dataset.groupId = id;
+      row.hidden = true;
+      row.innerHTML =
+        '<label class="check-row"><input type="checkbox" data-role="fixed-enabled"> <span data-role="fixed-label"></span></label>' +
+        '<span class="fixed-row__amount"><input type="text" data-role="fixed-amount" inputmode="numeric" pattern="[0-9,]*" autocomplete="off"> 円</span>';
+      list.appendChild(row);
+
+      var checkbox = row.querySelector('[data-role="fixed-enabled"]');
+      var amountInput = row.querySelector('[data-role="fixed-amount"]');
+      checkbox.addEventListener('change', function () {
+        var entry = state.fixedAmounts[id];
+        if (!entry) {
+          // 初めて固定するときは、今の1人あたり金額を初期値にする
+          entry = { enabled: false, amount: getCurrentPerPersonAmount(id) || calc.DEFAULT_FIXED_AMOUNT };
+          state.fixedAmounts[id] = entry;
+        }
+        entry.enabled = checkbox.checked;
+        amountInput.value = formatNumberWithCommas(entry.amount);
+        amountInput.disabled = !checkbox.checked;
+        render();
+      });
+      onNumericInput(amountInput, function () {
+        var entry = state.fixedAmounts[id];
+        if (!entry) return;
+        entry.amount = parseCommaNumber(amountInput.value);
+        amountInput.value = formatNumberWithCommas(entry.amount);
+        render();
+      });
+      amountInput.addEventListener('focus', function () {
+        amountInput.select();
+      });
+    });
+  }
+
+  function getCurrentPerPersonAmount(id) {
+    if (!lastCurrentResult || !lastCurrentResult.ok) return 0;
+    var group = lastCurrentResult.groups.filter(function (g) { return g.id === id; })[0];
+    if (!group || !group.perPersonAmounts.length) return 0;
+    return group.perPersonAmounts[0].amount;
+  }
+
+  function syncFixedAmountRowsFromState() {
+    document.querySelectorAll('.fixed-row').forEach(function (row) {
+      var entry = getFixedEntry(row.dataset.groupId);
+      var checkbox = row.querySelector('[data-role="fixed-enabled"]');
+      var amountInput = row.querySelector('[data-role="fixed-amount"]');
+      checkbox.checked = entry.enabled;
+      amountInput.value = formatNumberWithCommas(entry.amount);
+      amountInput.disabled = !entry.enabled;
+    });
+  }
+
+  /**
+   * 人数が1人以上の区分だけ固定額の行を表示し、区分名と人数を最新にする。
+   */
+  function updateFixedAmountRows(groups) {
+    var byId = {};
+    groups.forEach(function (g) { byId[g.id] = g; });
+    var visibleCount = 0;
+    document.querySelectorAll('.fixed-row').forEach(function (row) {
+      var group = byId[row.dataset.groupId];
+      var visible = Boolean(group && group.count > 0);
+      row.hidden = !visible;
+      if (!visible) return;
+      visibleCount += 1;
+      row.querySelector('[data-role="fixed-label"]').textContent = group.label + '（' + group.count + '人）';
+      row.querySelector('[data-role="fixed-amount"]').setAttribute('aria-label', group.label + 'の1人あたり固定額（円）');
+    });
+    document.getElementById('fixed-amount-empty').hidden = visibleCount > 0;
+  }
+
+  function buildFixedAmountMap(groups) {
+    var map = {};
+    groups.forEach(function (g) {
+      var entry = state.fixedAmounts[g.id];
+      if (entry && entry.enabled && g.count > 0) map[g.id] = entry.amount;
+    });
+    return map;
   }
 
   /**
@@ -252,21 +434,65 @@
 
   // ---- イベントハンドラ ----
 
-  function handleCountChange(category, gender, delta, displayEl, isPartialRow) {
-    var newValue;
+  function getCount(category, gender, isPartialRow) {
+    if (isPartialRow) return state.partialCounts[category][gender];
+    return gender ? state.categoryGenderCounts[category][gender] : state.categoryGenderCounts[category];
+  }
+
+  function getPartialRowInput(category, gender) {
+    var row = document.querySelector('.count-row--partial[data-category="' + category + '"][data-gender="' + gender + '"]');
+    return row ? row.querySelector('[data-role="count-display"]') : null;
+  }
+
+  /**
+   * 人数を設定する。途中参加は元の区分の内数なので、元の区分の人数を超えないようにする。
+   * deferPartialClamp が true のときは、元の区分の人数を減らしても途中参加の人数をすぐには減らさない
+   * （数字の入力途中に一時的に小さい値になっても、途中参加の人数が失われないようにするため。
+   *   計算では buildCalculationCounts が元の区分の人数で抑える。確定は入力欄から離れたとき）。
+   * @returns {number} 実際に設定した人数
+   */
+  function setCount(category, gender, isPartialRow, value, deferPartialClamp) {
+    var newValue = Math.min(MAX_COUNT, Math.max(0, Math.floor(Number(value) || 0)));
     if (isPartialRow) {
-      var partialCurrent = state.partialCounts[category][gender];
-      newValue = Math.max(0, partialCurrent + delta);
+      newValue = Math.min(newValue, state.categoryGenderCounts[category][gender]);
       state.partialCounts[category][gender] = newValue;
     } else if (gender) {
-      var current = state.categoryGenderCounts[category][gender];
-      newValue = Math.max(0, current + delta);
       state.categoryGenderCounts[category][gender] = newValue;
+      if (!deferPartialClamp) commitPartialClamp(category, gender);
     } else {
-      newValue = Math.max(0, state.categoryGenderCounts[category] + delta);
       state.categoryGenderCounts[category] = newValue;
     }
-    displayEl.textContent = newValue;
+    return newValue;
+  }
+
+  /**
+   * 途中参加の人数を元の区分の人数以下に確定させ、表示も合わせる。
+   */
+  function commitPartialClamp(category, gender) {
+    if (!state.partialCounts[category]) return;
+    var total = state.categoryGenderCounts[category][gender];
+    if (state.partialCounts[category][gender] > total) {
+      state.partialCounts[category][gender] = total;
+      var partialInput = getPartialRowInput(category, gender);
+      if (partialInput) partialInput.value = total;
+    }
+  }
+
+  function handleCountChange(category, gender, delta, displayEl, isPartialRow) {
+    displayEl.value = setCount(category, gender, isPartialRow, getCount(category, gender, isPartialRow) + delta);
+    render();
+  }
+
+  function handleCountInput(category, gender, inputEl, isPartialRow) {
+    var digits = extractDigits(inputEl.value);
+    var requested = digits === '' ? 0 : Number(digits);
+    var applied = setCount(category, gender, isPartialRow, requested, true);
+    // 入力途中の空欄はそのままにし、数字以外や上限超えのときだけ表示を直す
+    if (digits === '') {
+      if (inputEl.value !== '') inputEl.value = '';
+    } else if (applied !== requested || digits !== inputEl.value) {
+      inputEl.value = applied;
+    }
     render();
   }
 
@@ -313,17 +539,11 @@
   }
 
   function getPayerCount() {
+    // 途中参加は元の区分の内数なので、区分ごとの人数を足すだけでよい
     var total = 0;
     ['drink', 'no_drink', 'partial'].forEach(function (category) {
       var counts = state.categoryGenderCounts[category] || {};
       total += (Number(counts.male) || 0) + (Number(counts.female) || 0);
-    });
-    ['drink', 'no_drink'].forEach(function (category) {
-      ['male', 'female'].forEach(function (gender) {
-        if (state.partialParticipation[category][gender]) {
-          total += Number(state.partialCounts[category][gender]) || 0;
-        }
-      });
     });
     return total;
   }
@@ -365,11 +585,14 @@
   function buildCalculationCounts() {
     var calculationCounts = normalizeCategoryGenderCounts(state.categoryGenderCounts);
     calculationCounts.partialDetails = [];
-    ['drink', 'no_drink'].forEach(function (category) {
-      ['male', 'female'].forEach(function (gender) {
+    COUNT_CATEGORIES.forEach(function (category) {
+      GENDERS.forEach(function (gender) {
         if (!state.partialParticipation[category][gender]) return;
-        var count = state.partialCounts[category][gender] || 0;
+        var total = calculationCounts[category][gender];
+        var count = Math.min(state.partialCounts[category][gender] || 0, total);
         if (count <= 0) return;
+        // 途中参加は内数: 元の区分からは途中参加の人数を除いて計算する
+        calculationCounts[category][gender] = total - count;
         calculationCounts.partialDetails.push({ category: category, gender: gender, count: count });
       });
     });
@@ -393,7 +616,7 @@
   }
 
   function wireEvents() {
-    document.getElementById('input-total-bill').addEventListener('input', function (e) {
+    onNumericInput(document.getElementById('input-total-bill'), function (e) {
       state.totalBill = parseCommaNumber(e.target.value);
       e.target.value = formatNumberWithCommas(state.totalBill);
       updateRoundingUnitOptions();
@@ -411,6 +634,20 @@
       });
       row.querySelector('.btn-increment').addEventListener('click', function () {
         handleCountChange(category, gender, 1, displayEl, isPartialRow);
+      });
+      onNumericInput(displayEl, function () {
+        handleCountInput(category, gender, displayEl, isPartialRow);
+      });
+      displayEl.addEventListener('focus', function () {
+        displayEl.select();
+      });
+      displayEl.addEventListener('blur', function () {
+        if (displayEl.value === '') displayEl.value = getCount(category, gender, isPartialRow);
+        // 入力が終わったら、途中参加の人数を元の区分の人数以下に確定させる
+        if (!isPartialRow && gender) {
+          commitPartialClamp(category, gender);
+          render();
+        }
       });
       var partialToggle = row.querySelector('[data-role="partial-toggle"]');
       if (partialToggle) {
@@ -449,20 +686,6 @@
       render();
     });
 
-    document.getElementById('fixed-amount-enabled').addEventListener('change', function (e) {
-      state.fixedAmount.enabled = e.target.checked;
-      document.getElementById('fixed-amount-config').hidden = !e.target.checked;
-      render();
-    });
-    document.getElementById('fixed-amount-gender').addEventListener('change', function (e) {
-      state.fixedAmount.gender = e.target.value;
-      render();
-    });
-    document.getElementById('fixed-amount-value').addEventListener('input', function (e) {
-      state.fixedAmount.amount = parseCommaNumber(e.target.value);
-      e.target.value = formatNumberWithCommas(state.fixedAmount.amount);
-      render();
-    });
     document.querySelectorAll('.matrix-weight').forEach(function (input) {
       input.addEventListener('input', function (e) {
         var category = e.target.dataset.category;
@@ -501,8 +724,8 @@
       syncRemainderPolicyControls();
       render();
     });
-    document.getElementById('input-organizer-limit').addEventListener('input', function (e) {
-      var text = String(e.target.value || '').replace(/[^0-9]/g, '');
+    onNumericInput(document.getElementById('input-organizer-limit'), function (e) {
+      var text = extractDigits(e.target.value);
       state.organizerLimit = text === '' ? null : Number(text);
       e.target.value = text === '' ? '' : formatNumberWithCommas(state.organizerLimit);
       render();
@@ -523,11 +746,12 @@
     if (breakdown.length === 1) {
       return formatYen(breakdown[0].amount);
     }
+    // 金額が複数に分かれるときは、「○○円×n人」ごとに改行して表示する
     return breakdown
       .map(function (entry) {
-        return formatYen(entry.amount) + '×' + entry.count + '人';
+        return '<span class="per-person-line">' + formatYen(entry.amount) + '×' + entry.count + '人</span>';
       })
-      .join(' + ');
+      .join('');
   }
 
   function describeSplitError(splitResult) {
@@ -578,6 +802,16 @@
 
     var tfoot = document.createElement('tfoot');
     var isOrganizerPolicy = splitResult.remainderPolicy === calc.REMAINDER_POLICY.ORGANIZER;
+    var isSurplusPolicy = splitResult.remainderPolicy === calc.REMAINDER_POLICY.SURPLUS;
+    if (isSurplusPolicy) {
+      var collectedSurplusRow = document.createElement('tr');
+      collectedSurplusRow.innerHTML = '<td colspan="3">参加者からの徴収合計</td><td>' + formatYen(splitResult.roundedTotal) + '</td>';
+      tfoot.appendChild(collectedSurplusRow);
+      var surplusRow = document.createElement('tr');
+      surplusRow.className = 'result-surplus';
+      surplusRow.innerHTML = '<td colspan="3">余剰金</td><td>' + formatYen(splitResult.surplus) + '</td>';
+      tfoot.appendChild(surplusRow);
+    }
     if (isOrganizerPolicy) {
       var collectedRow = document.createElement('tr');
       collectedRow.innerHTML = '<td colspan="3">参加者からの徴収合計</td><td>' + formatYen(splitResult.roundedTotal) + '</td>';
@@ -588,7 +822,8 @@
       tfoot.appendChild(organizerRow);
     }
     var totalRow = document.createElement('tr');
-    totalRow.innerHTML = '<td colspan="3">合計（検算）</td><td>' + formatYen(splitResult.roundedTotal + (splitResult.organizerBurden || 0)) + '</td>';
+    var checkedTotal = splitResult.roundedTotal + (splitResult.organizerBurden || 0) - (splitResult.surplus || 0);
+    totalRow.innerHTML = '<td colspan="3">合計（検算）</td><td>' + formatYen(checkedTotal) + '</td>';
     tfoot.appendChild(totalRow);
     table.appendChild(tfoot);
 
@@ -626,6 +861,14 @@
       wrapper.appendChild(organizerNote);
     }
 
+    if (isSurplusPolicy && splitResult.surplus > 0) {
+      var surplusNote = document.createElement('p');
+      surplusNote.className = 'result-note';
+      surplusNote.textContent =
+        '余剰金: ' + formatYen(splitResult.surplus) + ' 多く集まります（次回への繰越、寄付、幹事の取り分など）。';
+      wrapper.appendChild(surplusNote);
+    }
+
     var verify = document.createElement('p');
     verify.className = 'result-verify';
     verify.textContent = '過不足: ' + formatYen(splitResult.discrepancy);
@@ -644,11 +887,12 @@
       remainderPolicy: state.remainderPolicy,
       organizerLimit: state.organizerLimit,
     };
-    var groups = calc.applyFixedAmount(
-      calc.resolveGroups(state.genderMode, calculationCounts, state.modeConfigs[state.genderMode]),
-      state.fixedAmount
-    );
+    var baseGroups = calc.resolveGroups(state.genderMode, calculationCounts, state.modeConfigs[state.genderMode]);
+    updateFixedAmountRows(baseGroups);
+    var fixedAmountMap = buildFixedAmountMap(baseGroups);
+    var groups = calc.applyFixedAmounts(baseGroups, fixedAmountMap);
     var currentResult = calc.calculateSplit(groups, state.totalBill, activeRoundingUnit, state.roundingMethod, splitOptions);
+    lastCurrentResult = currentResult;
 
     var currentContainer = document.getElementById('results-current');
     currentContainer.innerHTML = '';
@@ -657,7 +901,7 @@
     var plans = plansModule.generateComparisonPlans(calculationCounts, state.totalBill, activeRoundingUnit, state.roundingMethod, splitOptions);
     var plansContainer = document.getElementById('results-plans');
     plansContainer.innerHTML = '';
-    document.getElementById('results-plans-note').hidden = !state.fixedAmount.enabled;
+    document.getElementById('results-plans-note').hidden = Object.keys(fixedAmountMap).length === 0;
     plans.forEach(function (plan) {
       plansContainer.appendChild(buildResultTable(plan.label, plan.result));
     });
@@ -740,6 +984,7 @@
   }
 
   function initUI() {
+    buildFixedAmountRows();
     loadPersistedState();
     syncFormFromState();
     wireEvents();
